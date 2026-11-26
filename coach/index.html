@@ -600,7 +600,11 @@ function buildPayload(w){
         ...(e.notes && e.notes.trim() ? { notes: e.notes.trim() } : {}),
         ...(e.videoUrl ? { videoUrl: e.videoUrl } : {}),
         ...(e.groupId ? { groupId: e.groupId } : {}),
+        ...(e.restSeconds >= 15 ? { restSeconds: e.restSeconds } : {}),
       })),
+      // Riposi della scheda: l'app li usa come predefiniti del timer.
+      ...(w.restTimerSeconds >= 15 ? { restTimerSeconds: w.restTimerSeconds } : {}),
+      ...(w.transitionRestSeconds != null ? { transitionRestSeconds: w.transitionRestSeconds } : {}),
       ...(w.groups.length ? { groups: w.groups.map(g => g.type==='superset'
           ? { id:g.id, type:g.type, rounds:g.rounds }
           : { id:g.id, type:g.type, emomIntervalSeconds:g.emomIntervalSeconds, emomTotalIntervals:g.emomTotalIntervals, ...(g.repsTarget>0?{repsTarget:g.repsTarget}:{}) }) } : {}),
@@ -1060,8 +1064,14 @@ async function openFolderCodes(f){
 }
 
 // ── Render: editor ──
+// Secondi di riposo: interi tra min e 600, arrotondati a 15. Fuori range = non impostato.
+function restVal(v, min){
+  if (String(v).trim()==='') return undefined;
+  const n = Math.round((parseInt(v)||0)/15)*15;
+  return n >= min && n <= 600 ? n : undefined;
+}
 function paramField(label, value, onChange, opts={}){
-  const inp = h('input',{value, class:opts.wide?'wide':'', inputmode:opts.num?'numeric':'text', 'aria-label':label, disabled:opts.locked,
+  const inp = h('input',{value, class:opts.wide?'wide':'', inputmode:opts.num?'numeric':'text', 'aria-label':label, disabled:opts.locked, placeholder:opts.ph||'',
     oninput:e=>onChange(e.target.value), onchange:()=>render()});
   const kids = [h('label',{},label)];
   if (opts.num && !opts.locked) kids.push(h('button',{class:'step',onclick:()=>{onChange(String(Math.max(opts.min??0,(+inp.value||0)-(opts.step||1)))); render();}},'−'));
@@ -1103,7 +1113,10 @@ function exCard(w, e, memberLabel, group){
           ? paramField('Secondi', holdSecs(e.defaultReps), v=>{ e.defaultReps = Math.max(1, Math.min(600, parseInt(v)||1))+'s'; touch(); }, {num:true,step:5,min:5,max:600})
           : paramField(group?.type==='emom'?'Reps / sec':'Reps', e.defaultReps, v=>{ e.defaultReps = v.slice(0,40); touch(); }, {wide:true}),
         isHold(e.exerciseId) ? null
-          : paramField('Kg', e.defaultKg ?? '', v=>{ const n = parseFloat(String(v).replace(',','.')); e.defaultKg = n>0 ? Math.round(n*4)/4 : undefined; touch(); }, {num:true,step:2.5,min:0})),
+          : paramField('Kg', e.defaultKg ?? '', v=>{ const n = parseFloat(String(v).replace(',','.')); e.defaultKg = n>0 ? Math.round(n*4)/4 : undefined; touch(); }, {num:true,step:2.5,min:0}),
+        // Riposo tra le serie di questo esercizio (vuoto = quello della scheda).
+        group?.type==='emom' ? null
+          : paramField('Riposo s', e.restSeconds ?? '', v=>{ e.restSeconds = restVal(v, 15); touch(); }, {num:true,step:15,min:0,max:600,ph:'auto',title:'Riposo tra le serie in secondi. Vuoto = quello della scheda'})),
       notes, vid),
     h('div',{class:'ex-actions'},
       h('button',{class:'icon-btn',title:'Su',onclick:()=>move(w,i,-1)},'↑'),
@@ -1162,6 +1175,9 @@ function renderEditor(){
           [...state.folders].sort((a,b)=>a.name.localeCompare(b.name,'it')).map(f=>{ const o=h('option',{value:f.id},(f.emoji||'📁')+' '+f.name); if(f.id===w.folderId) o.selected=true; return o; }),
           h('option',{value:'__new'},'+ Nuova cartella…')),
         typeSeg),
+      h('div',{class:'params'},
+        paramField('Riposo tra serie s', w.restTimerSeconds ?? '', v=>{ w.restTimerSeconds = restVal(v, 15); touch(); }, {num:true,step:15,min:0,max:600,ph:'auto',title:'Riposo predefinito tra le serie, in secondi. Vuoto = quello dell\'app del cliente'}),
+        paramField('Cambio esercizio s', w.transitionRestSeconds ?? '', v=>{ w.transitionRestSeconds = restVal(v, 0); touch(); }, {num:true,step:15,min:0,max:600,ph:'auto',title:'Pausa tra un esercizio e l\'altro, in secondi. 0 = spenta, vuoto = quella dell\'app del cliente'})),
       h('div',{class:'stats'},
         h('span',{},h('b',{},w.exercises.length),' esercizi'),
         h('span',{},h('b',{},totalSets),' serie'),
