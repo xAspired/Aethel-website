@@ -43,6 +43,7 @@ button{cursor:pointer}
 .brand small{color:var(--t3);font-size:11px;letter-spacing:.08em;text-transform:uppercase}
 .gym{margin:0 16px 14px;padding:10px 12px;border-radius:var(--r-md);background:var(--accent-light);color:var(--accent);font-weight:600;font-size:12px;display:flex;justify-content:space-between;align-items:center}
 .gym span{color:var(--t2);font-weight:500}
+.gym{cursor:pointer} .gym:hover span{text-decoration:underline}
 .side-h{display:flex;justify-content:space-between;align-items:center;padding:6px 20px 8px}
 .label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--t3);font-weight:600}
 .side-search{margin:0 16px 8px}
@@ -383,18 +384,19 @@ button{cursor:pointer}
 <script src="catalogue.js"></script>
 <script>
 // ───────────────────────────────────────────────
-//  CONFIG — palestra e backend.
+//  CONFIG — backend. Nome, palestra e logo stanno in state.profile (per coach).
 //  Nessun server: il sito chiama direttamente l'RPC Supabase
 //  create_workout_code (aperta ad anon), la stessa usata dall'app.
 // ───────────────────────────────────────────────
 const CONFIG = {
-  gymName: 'Caligram Gym',
   supabaseUrl: 'https://jvcukyfucvwxegwagoul.supabase.co',
   supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp2Y3VreWZ1Y3Z3eGVnd2Fnb3VsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE2OTE0MzgsImV4cCI6MjA5NzI2NzQzOH0.M8xb7552R4zkAJ0OgD7yW8oaGIA-ug474K57Cjgt_OA',
   codeTtlDays: 30,
 };
 const SHARE_FORMAT = '2.0';
 const STORE_KEY = 'aethel-coach-studio-v1';
+// Profili precompilati da link (?p=caligram) per le palestre partner.
+const PRESETS = { caligram: { name:'', gym:'Caligram Gym', logo:'caligram-logo.png', logoDark:true } };
 
 const CAT = window.AETHEL_CATALOGUE || [];
 const CAT_BY_ID = Object.fromEntries(CAT.map(e => [e.id, e]));
@@ -419,6 +421,10 @@ function migrate(){
   state.exerciseDefaults = state.exerciseDefaults || {}; // exerciseId -> link video tutorial di default
   state.folders = state.folders || [];
   state.history = state.history || [];
+  // Dati esistenti senza profilo: restano intatti, il profilo si chiede al primo avvio.
+  state.profile = state.profile || null;
+  const preset = PRESETS[new URLSearchParams(location.search).get('p')];
+  if (preset && !state.profile) state.profile = {...preset};
   for (const c of state.clients) if (!c.status) c.status = state.workouts.some(w=>w.clientId===c.id && w.codes?.length) ? 'sent' : 'todo';
   for (const w of state.workouts){
     if (w.client && !w.clientId){
@@ -469,6 +475,7 @@ function log(type, text, refs={}){
 }
 
 function uid(p){ return p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
+const brand = () => (state.profile?.gym || state.profile?.name || 'Coach').trim();
 function load(){ try{ const s = JSON.parse(localStorage.getItem(STORE_KEY)); return s && Array.isArray(s.workouts) ? s : null; }catch{ return null; } }
 let saveT;
 function save(){
@@ -676,7 +683,8 @@ function promptEntity(kind, onDone){
 // ── Sidebar ──
 const SIDE_MAX = 5;
 function renderSide(){
-  $('#gymBox').replaceChildren(document.createTextNode(CONFIG.gymName), h('span',{},'Partner'));
+  $('#gymBox').replaceChildren(document.createTextNode(brand()), h('span',{},'Profilo'));
+  $('#gymBox').onclick = editProfile;
   const nav = $('#sideNav'); nav.replaceChildren();
   const navItem = (id,ic,label,onclick) => h('button',{class:'nav-item'+(ui.view===id&&!ui.libSel?' on':''),onclick},h('span',{class:'ic'},ic),label);
   nav.append(h('div',{class:'nav'},
@@ -751,7 +759,7 @@ function backupWarning(){
 }
 function exportBackup(){
   state.lastBackup = Date.now(); log('backup','Backup esportato'); save();
-  const data = JSON.stringify({ _aethelCoach:1, exportedAt:new Date().toISOString(), gym:CONFIG.gymName, state }, null, 2);
+  const data = JSON.stringify({ _aethelCoach:1, exportedAt:new Date().toISOString(), gym:brand(), state }, null, 2);
   const url = URL.createObjectURL(new Blob([data],{type:'application/json'}));
   const a = h('a',{href:url, download:'aethel-coach-backup-'+new Date().toISOString().slice(0,10)+'.json'});
   document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -767,6 +775,7 @@ function importBackup(file){
       const merge = (key) => { const map = new Map((state[key]||[]).map(x=>[x.id,x])); (inc[key]||[]).forEach(x=>{ const old=map.get(x.id); if(!old || (x.updatedAt||0)>=(old.updatedAt||0)) map.set(x.id,x); }); state[key]=[...map.values()]; };
       merge('workouts'); merge('clients'); merge('folders'); merge('history');
       Object.assign(state.exerciseDefaults, inc.exerciseDefaults||{});
+      if (!state.profile && inc.profile) state.profile = inc.profile;
       state.history.sort((a,b)=>b.at-a.at); log('backup','Backup importato ('+inc.workouts.length+' schede)');
       state.lastBackup = Math.max(state.lastBackup||0, inc.lastBackup||0) || Date.now();
       save(); go('home');
@@ -785,7 +794,7 @@ function renderHome(root){
   const block = (title, more, body) => h('section',{class:'block'}, h('div',{class:'block-h'}, h('h2',{},title), more), body);
   root.append(h('div',{class:'page-in'},
     h('div',{class:'hello'},
-      h('div',{}, h('h1',{},greet+', '+CONFIG.gymName), h('p',{},'Crea le schede, assegnale ai clienti e mandale con un codice da importare in Aethel.')),
+      h('div',{}, h('h1',{},greet+', '+(state.profile?.name?.trim().split(' ')[0] || brand())), h('p',{},'Crea le schede, assegnale ai clienti e mandale con un codice da importare in Aethel.')),
       h('div',{class:'quick'},
         h('button',{class:'btn',onclick:()=>promptEntity('client')},'+ Cliente'),
         h('button',{class:'btn',onclick:()=>promptEntity('folder')},'+ Cartella'),
@@ -940,7 +949,8 @@ async function exportClientPdf(client, btn){
     if (fail) toast(fail+(fail===1?' codice non generato':' codici non generati')+': nel PDF quelle schede escono senza codice');
     await loadScript('vendor/jspdf.umd.min.js'); await loadScript('vendor/jspdf.plugin.autotable.min.js');
     const { jsPDF } = window.jspdf;
-    const [cali, aeth] = await Promise.all([imgData('caligram-logo.png','#000'), imgData('aethel-logo.png','#fff')]);
+    const pr = state.profile || {};
+    const [cali, aeth] = await Promise.all([pr.logo ? imgData(pr.logo, pr.logoDark ? '#000' : '#fff') : null, imgData('aethel-logo.png','#fff')]);
     const ids = [...new Set(ws.flatMap(w=>w.exercises.map(e=>e.exerciseId)))].filter(id=>CAT_BY_ID[id]?.img);
     const thumbs = Object.fromEntries(await Promise.all(ids.map(async id=>[id, await imgData('img/'+id+'.webp','#fff')])));
 
@@ -950,8 +960,13 @@ async function exportClientPdf(client, btn){
 
     // Copertina: banda nera con i due loghi
     doc.setFillColor(0,0,0); doc.rect(0,0,W,36,'F');
-    if (cali) doc.addImage(cali.data,'JPEG',M,8,20*cali.w/cali.h,20);
-    const xX = M + (cali ? 20*cali.w/cali.h : 50) + 6;
+    // Logo del coach (chiaro su fondo nero se è un preset, altrimenti su riquadro bianco) o nome in testo.
+    let lw;
+    if (cali){ lw = Math.min(20*cali.w/cali.h, 60);
+      if (!pr.logoDark){ doc.setFillColor(255,255,255); doc.roundedRect(M-2,6,lw+4,24,2,2,'F'); }
+      doc.addImage(cali.data,'JPEG',M,8,lw,20*lw/(20*cali.w/cali.h)); }
+    else { doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text(T(brand()), M, 20.5); lw = doc.getTextWidth(T(brand())); }
+    const xX = M + lw + 6;
     doc.setTextColor(255,255,255); doc.setFont('helvetica','normal'); doc.setFontSize(16); doc.text('x', xX, 21);
     if (aeth) doc.addImage(aeth.data,'JPEG',xX+7,10,16,16);
     doc.setFont('helvetica','bold'); doc.setFontSize(15); doc.text('Aethel', xX+26, 20.5);
@@ -962,7 +977,7 @@ async function exportClientPdf(client, btn){
 
     doc.setTextColor(...INK); doc.setFont('helvetica','bold'); doc.setFontSize(22); doc.text('Programma di allenamento', M, 52);
     doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor(...T2);
-    doc.text(T(CONFIG.gymName)+'  ·  '+ws.length+(ws.length===1?' scheda':' schede')+'  ·  '+ws.reduce((n,w)=>n+w.exercises.length,0)+' esercizi', M, 59);
+    doc.text(T(brand())+'  ·  '+ws.length+(ws.length===1?' scheda':' schede')+'  ·  '+ws.reduce((n,w)=>n+w.exercises.length,0)+' esercizi', M, 59);
     let y = 70;
 
     const typeL = Object.fromEntries(TYPES);
@@ -1026,7 +1041,7 @@ async function exportClientPdf(client, btn){
       doc.setPage(i);
       if (i>1){
         doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.setTextColor(...T2);
-        doc.text(T(CONFIG.gymName)+' x Aethel', M, 11); doc.text(T(client.name), W-M, 11, {align:'right'});
+        doc.text(T(brand())+' x Aethel', M, 11); doc.text(T(client.name), W-M, 11, {align:'right'});
         doc.setDrawColor(232,228,222); doc.setLineWidth(.3); doc.line(M,13.5,W-M,13.5);
       }
       doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(...T3);
@@ -1055,7 +1070,7 @@ async function openFolderCodes(f){
   }
   save(); render();
   const okRes = res.filter(r=>r.code);
-  const msg = `Ecco il programma “${f.name}” da ${CONFIG.gymName}.\nApri Aethel → Allenamenti → Importa scheda → Da codice e inserisci un codice per ogni scheda:\n`+okRes.map(r=>`• ${r.w.name.trim()}: ${fmtCode(r.code)}`).join('\n')+`\n(validi ${CONFIG.codeTtlDays} giorni)`;
+  const msg = `Ecco il programma “${f.name}” da ${brand()}.\nApri Aethel → Allenamenti → Importa scheda → Da codice e inserisci un codice per ogni scheda:\n`+okRes.map(r=>`• ${r.w.name.trim()}: ${fmtCode(r.code)}`).join('\n')+`\n(validi ${CONFIG.codeTtlDays} giorni)`;
   body.replaceChildren(h('h3',{},(f.emoji||'📁')+' '+f.name),
     h('p',{}, okRes.length+' di '+res.length+' codici generati. Il cliente importa una scheda per codice.'),
     h('div',{class:'multi'}, res.map(r=>h('div',{}, h('span',{},r.w.emoji+' '+r.w.name), r.code?h('span',{class:'cc'},fmtCode(r.code)):h('span',{class:'err'},r.err)))),
@@ -1251,6 +1266,47 @@ function addExercise(id){
   requestAnimationFrame(()=>{ const ed = document.querySelector('.editor'); ed.scrollTo({top:ed.scrollHeight,behavior:'smooth'}); });
 }
 
+// Profilo coach: nome obbligatorio, palestra e logo facoltativi. Resta in questo browser.
+function editProfile(){
+  const p = state.profile || {}; let logo = p.logo || null, logoDark = !!p.logoDark;
+  const root=$('#modalRoot'); const first = !state.profile?.name && !state.profile?.gym;
+  const close=()=>{ if (state.profile) root.replaceChildren(); };
+  const nameIn = h('input',{class:'field',value:p.name||'',placeholder:'Il tuo nome (es. Marco Rossi)'});
+  const gymIn = h('input',{class:'field',value:p.gym||'',placeholder:'Palestra o brand (facoltativo)'});
+  const prev = h('img',{alt:'',style:'max-height:48px;max-width:160px;'+(logo?'':'display:none')});
+  if (logo) prev.src = logo;
+  const err = h('p',{class:'err',hidden:true});
+  const file = h('input',{type:'file',accept:'image/png,image/jpeg,image/webp',hidden:true,onchange:ev=>{
+    const f = ev.target.files?.[0]; if (!f) return;
+    const im = new Image(); im.onload = ()=>{
+      // 400px JPEG su bianco (~50 KB): il logo vive in localStorage insieme a tutte le schede.
+      const k = Math.min(1, 400/Math.max(im.naturalWidth, im.naturalHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth*k); c.height = Math.round(im.naturalHeight*k);
+      const x = c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,c.width,c.height); x.drawImage(im,0,0,c.width,c.height);
+      logo = c.toDataURL('image/jpeg',.85); logoDark = false;
+      prev.src = logo; prev.style.display=''; URL.revokeObjectURL(im.src); };
+    im.src = URL.createObjectURL(f); }});
+  const commit = ()=>{
+    const name = nameIn.value.trim();
+    if (!name){ err.hidden=false; err.textContent='Inserisci il tuo nome'; return; }
+    state.profile = { name, gym: gymIn.value.trim(), logo, logoDark };
+    save();
+    root.replaceChildren(); render(); toast('Profilo salvato');
+  };
+  root.replaceChildren(h('div',{class:'scrim',onclick:ev=>{ if(ev.target===ev.currentTarget) close(); }},
+    h('div',{class:'modal',role:'dialog','aria-modal':'true'},
+      h('h3',{},first?'Benvenuto in Coach Studio':'Il tuo profilo'),
+      h('p',{},'Nome, palestra e logo compaiono nei PDF e nei messaggi che mandi ai clienti.'),
+      nameIn, gymIn,
+      h('div',{class:'row',style:'justify-content:flex-start;align-items:center;gap:10px'},
+        h('button',{class:'btn ghost',onclick:()=>file.click()},logo?'Cambia logo':'Carica logo'),
+        prev, file,
+        h('button',{class:'btn ghost danger',style:logo?'':'display:none',onclick:ev=>{ logo=null; prev.style.display='none'; ev.currentTarget.style.display='none'; }},'Rimuovi')),
+      err,
+      h('div',{class:'row'}, first ? null : h('button',{class:'btn ghost',onclick:close},'Annulla'), h('button',{class:'btn primary',onclick:commit},'Salva')))));
+  requestAnimationFrame(()=>nameIn.focus());
+}
+
 function setDefaultVideo(id, label){
   const cur = state.exerciseDefaults[id] || '';
   const root=$('#modalRoot'); const close=()=>root.replaceChildren();
@@ -1285,7 +1341,7 @@ function openCodeModal(){
     w.codes = [{code, at:Date.now()}, ...(w.codes||[])].slice(0,5);
     log('code','Codice '+fmtCode(code)+' per «'+w.name.trim()+'»'+(clientName(w)?' · '+clientName(w):''),{workoutId:w.id, clientId:w.clientId, code});
     setStatus(clientOf(w),'sent',true); w.updatedAt=Date.now(); save(); renderSide(); renderTop();
-    const msg = `Ciao${clientName(w)?' '+clientName(w).split(' ')[0]:''}! Ecco la tua scheda “${w.name.trim()}” da ${CONFIG.gymName}.\nApri Aethel → Allenamenti → Importa scheda → Da codice e inserisci:\n${fmtCode(code)}\n(valido ${CONFIG.codeTtlDays} giorni)`;
+    const msg = `Ciao${clientName(w)?' '+clientName(w).split(' ')[0]:''}! Ecco la tua scheda “${w.name.trim()}” da ${brand()}.\nApri Aethel → Allenamenti → Importa scheda → Da codice e inserisci:\n${fmtCode(code)}\n(valido ${CONFIG.codeTtlDays} giorni)`;
     body.replaceChildren(
       h('h3',{},w.emoji+' '+w.name.trim()),
       h('p',{},'Il cliente lo inserisce in Aethel per importare la scheda. Valido '+CONFIG.codeTtlDays+' giorni, riutilizzabile.'),
@@ -1337,6 +1393,7 @@ document.addEventListener('click',ev=>{ if(ui.emojiOpen && !ev.target.closest('.
 document.addEventListener('keydown',ev=>{ if(ev.key==='Escape'){ $('#modalRoot').replaceChildren(); if(ui.emojiOpen){ ui.emojiOpen=false; render(); } } });
 // cattura le modifiche ai campi senza perdere il focus: render completo solo su change
 render();
+if (!state.profile?.name && !state.profile?.gym) editProfile();
 </script>
 </body>
 </html>
