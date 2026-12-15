@@ -291,6 +291,7 @@ button{cursor:pointer}
 .warn p{margin:0;font-size:13px;color:var(--t2)}
 .warn b{display:block;font-size:14px;color:var(--t1)}
 .hold-tag{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--lilac);background:var(--lilac-light);padding:2px 7px;border-radius:6px}
+.cardio-tag{color:var(--accent);background:var(--accent-light)}
 .st{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;border-radius:999px;padding:3px 9px;white-space:nowrap;color:var(--stc);background:color-mix(in srgb,var(--stc) 14%,transparent)}
 .st::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--stc)}
 .st-dot{width:8px;height:8px;border-radius:50%;background:var(--stc);flex:none}
@@ -371,7 +372,7 @@ button{cursor:pointer}
     <div class="cat-h">
       <h2>Esercizi <small id="catCount"></small></h2>
       <input class="field" id="catSearch" placeholder="Cerca esercizio…">
-      <div class="seg" id="catSeg"><button data-c="all" class="on">Tutti</button><button data-c="bodybuilding">Pesi</button><button data-c="calisthenics">Calisthenics</button></div>
+      <div class="seg" id="catSeg"><button data-c="all" class="on">Tutti</button><button data-c="bodybuilding">Pesi</button><button data-c="calisthenics">Calisthenics</button><button data-c="cardio">Cardio</button></div>
       <div class="chips" id="muscleChips"></div>
     </div>
     <div class="cat-list" id="catList"></div>
@@ -382,6 +383,7 @@ button{cursor:pointer}
 <div id="toastRoot"></div>
 
 <script src="catalogue.js"></script>
+<script src="cardio.js"></script>
 <script>
 // ───────────────────────────────────────────────
 //  CONFIG — backend. Nome, palestra e logo stanno in state.profile (per coach).
@@ -402,6 +404,10 @@ const CAT = window.AETHEL_CATALOGUE || [];
 const CAT_BY_ID = Object.fromEntries(CAT.map(e => [e.id, e]));
 // Tenute isometriche: stessa lista di isHoldExercise nell'app. Le reps diventano "30s".
 const isHold = id => !!CAT_BY_ID[id]?.hold;
+// Cardio: minuti + note. Non esiste nell'app: al codice finisce nelle note di un esercizio (vedi buildPayload).
+const isCardio = id => !!CAT_BY_ID[id]?.cardio;
+const cardioMins = r => parseInt(String(r||'').replace(/[^0-9]/g,'')) || 20;
+const hasStrength = w => w.exercises.some(e=>!isCardio(e.exerciseId));
 const holdSecs = r => parseInt(String(r||'').replace(/[^0-9]/g,'')) || 30;
 const MUSCLES = {
   it:{chest:'Petto',back:'Dorsali',shoulders:'Spalle',biceps:'Bicipiti',triceps:'Tricipiti',forearms:'Avambracci',abs:'Addome',obliques:'Obliqui',traps:'Trapezi',lats:'Dorsali',lowerBack:'Lombari',glutes:'Glutei',quads:'Quadricipiti',hamstrings:'Femorali',calves:'Polpacci',hipFlexors:'Flessori anca'},
@@ -483,7 +489,7 @@ function save(){
   const el = $('#saved'); el.textContent = 'Salvato'; clearTimeout(saveT); saveT = setTimeout(()=>el.textContent='',1400);
 }
 function exName(id){ const e = CAT_BY_ID[id]; return e ? (e[state.lang] || e.it) : id; }
-function mkEx(id, extra={}){ const e = CAT_BY_ID[id]; const dv = state && state.exerciseDefaults ? state.exerciseDefaults[id] : null; return { uid:uid('x'), exerciseId:id, emoji:e?.emoji||'💪', defaultSets:3, defaultReps:isHold(id)?'30s':'8-12', ...(dv?{videoUrl:dv}:{}), ...extra }; }
+function mkEx(id, extra={}){ const e = CAT_BY_ID[id]; const dv = state && state.exerciseDefaults ? state.exerciseDefaults[id] : null; return { uid:uid('x'), exerciseId:id, emoji:e?.emoji||'💪', defaultSets:3, defaultReps:isCardio(id)?'20min':isHold(id)?'30s':'8-12', ...(dv?{videoUrl:dv}:{}), ...extra }; }
 function seed(){
   // Scheda d'esempio, modificabile o eliminabile.
   const g = uid('grp');
@@ -594,17 +600,28 @@ function createGroup(type){
 }
 
 // ── Payload: identico a buildSharePayload dell'app (formato 2.0) ──
+// Il cardio non è un esercizio dell'app: diventa una riga nelle note del primo esercizio
+// (se sta prima di tutti i pesi) o dell'ultimo (se sta dopo), così il cliente lo legge in scheda.
+function cardioNotes(w){
+  const strength = w.exercises.filter(e=>!isCardio(e.exerciseId));
+  const first = w.exercises.findIndex(e=>!isCardio(e.exerciseId));
+  const line = e => '🏃 Cardio: '+exName(e.exerciseId)+' '+cardioMins(e.defaultReps)+' min'+(e.notes?.trim()?' · '+e.notes.trim():'');
+  const pre = [], post = [];
+  w.exercises.forEach((e,i)=>{ if (isCardio(e.exerciseId)) (i<first ? pre : post).push(line(e)); });
+  return { strength, pre: pre.join('\n'), post: post.join('\n') };
+}
 function buildPayload(w){
+  const { strength, pre, post } = cardioNotes(w);
   return {
     _aethel: SHARE_FORMAT, kind:'workout', exportedAt:new Date().toISOString(),
     workout:{
       name: w.name.trim(), emoji: w.emoji, type: w.type,
-      exercises: w.exercises.map(e => ({
+      exercises: strength.map(e => ({
         exerciseId: e.exerciseId, name: exName(e.exerciseId), emoji: e.emoji,
         defaultSets: Math.max(1, Math.round(+e.defaultSets||1)),
         defaultReps: String(e.defaultReps||'').trim() || '8-12',
         ...(+e.defaultKg > 0 && !isHold(e.exerciseId) ? { defaultKg: +e.defaultKg } : {}),
-        ...(e.notes && e.notes.trim() ? { notes: e.notes.trim() } : {}),
+        ...(() => { const n = [e===strength[0] && pre, e.notes?.trim(), e===strength[strength.length-1] && post].filter(Boolean).join('\n'); return n ? { notes: n } : {}; })(),
         ...(e.videoUrl ? { videoUrl: e.videoUrl } : {}),
         ...(e.groupId ? { groupId: e.groupId } : {}),
         ...(e.restSeconds >= 15 ? { restSeconds: e.restSeconds } : {}),
@@ -836,7 +853,7 @@ function renderLibrary(root){
       state[coll] = state[coll].filter(x=>x.id!==e.id); delArmed2=null;
       log('delete', (kind==='client'?'Eliminato cliente ':'Eliminata cartella ')+e.name, {}); save(); go('library',{libSel:null}); toast(kind==='client'?'Cliente eliminato, le schede restano':'Cartella eliminata, le schede restano');
     }}, delArmed2===e.id ? 'Conferma eliminazione' : kind==='client'?'Elimina cliente':'Elimina cartella');
-    const ready = ws.filter(w=>w.exercises.length && w.name.trim());
+    const ready = ws.filter(w=>hasStrength(w) && w.name.trim());
     page.append(
       h('button',{class:'back',onclick:()=>go('library',{libSel:null})},'← Tutti '+(kind==='client'?'i clienti':'le cartelle')),
       h('div',{class:'detail'}, kind==='client'?avatar(e,true):fIcon(e,true),
@@ -939,12 +956,12 @@ async function exportClientPdf(client, btn){
     // Ogni scheda nel PDF esce con un codice valido: generato ora se manca o è scaduto.
     let fail = 0;
     for (const w of ws){
-      if ((w.codes||[]).some(c=>Date.now()<=expiresAt(c))) continue;
+      if (!hasStrength(w) || (w.codes||[]).some(c=>Date.now()<=expiresAt(c))) continue;
       try{ const code = await createCode(buildPayload(w)); w.codes=[{code,at:Date.now()},...(w.codes||[])].slice(0,5); w.updatedAt=Date.now();
         log('code','Codice '+fmtCode(code)+' per «'+(w.name.trim()||'Scheda')+'» (PDF)',{workoutId:w.id, clientId:w.clientId, code}); }
       catch{ fail++; }
     }
-    if (fail < ws.length) setStatus(client,'sent',true);
+    if (fail < ws.filter(hasStrength).length) setStatus(client,'sent',true);
     save();
     if (fail) toast(fail+(fail===1?' codice non generato':' codici non generati')+': nel PDF quelle schede escono senza codice');
     await loadScript('vendor/jspdf.umd.min.js'); await loadScript('vendor/jspdf.plugin.autotable.min.js');
@@ -1004,13 +1021,13 @@ async function exportClientPdf(client, btn){
           body.push([{content:txt, colSpan:7, styles:{fillColor:sup?LILL:SAGEL, textColor:sup?LIL:SAGE, fontStyle:'bold', fontSize:8, cellPadding:{top:2,bottom:2,left:4,right:4}}}]);
         }
         const letter = g ? String.fromCharCode(65+[...seen].indexOf(g.id))+(w.exercises.filter(x=>x.groupId===g.id).indexOf(e)+1)+'  ' : '';
-        const cat = CAT_BY_ID[e.exerciseId]; const hold = isHold(e.exerciseId);
+        const cat = CAT_BY_ID[e.exerciseId]; const hold = isHold(e.exerciseId); const cardio = isCardio(e.exerciseId);
         body.push([
           {content:'', id:e.exerciseId},
           T(letter+exName(e.exerciseId))+'\n'+T((cat?.m||[]).map(m=>MUSCLES[state.lang][m]).join(', ')),
-          g?.type==='emom' ? '-' : String(e.defaultSets),
-          hold ? holdSecs(e.defaultReps)+' sec' : T(e.defaultReps),
-          !hold && +e.defaultKg>0 ? String(e.defaultKg) : '-',
+          cardio || g?.type==='emom' ? '-' : String(e.defaultSets),
+          cardio ? cardioMins(e.defaultReps)+' min' : hold ? holdSecs(e.defaultReps)+' sec' : T(e.defaultReps),
+          !hold && !cardio && +e.defaultKg>0 ? String(e.defaultKg) : '-',
           T(e.notes||''),
           e.videoUrl ? {content:'Guarda il\ntutorial', url:e.videoUrl, styles:{textColor:ACC, fontStyle:'bold', halign:'center', fontSize:8}} : {content:'-', styles:{halign:'center', textColor:T3}},
         ]);
@@ -1058,7 +1075,7 @@ async function exportClientPdf(client, btn){
 
 // Codici per tutti i giorni di una cartella (una chiamata per scheda)
 async function openFolderCodes(f){
-  const ws = wsOf('folder',f.id).filter(w=>w.exercises.length && w.name.trim()).sort((a,b)=>a.name.localeCompare(b.name,'it',{numeric:true}));
+  const ws = wsOf('folder',f.id).filter(w=>hasStrength(w) && w.name.trim()).sort((a,b)=>a.name.localeCompare(b.name,'it',{numeric:true}));
   const root=$('#modalRoot'); const close=()=>root.replaceChildren();
   const body = h('div',{class:'modal',role:'dialog','aria-modal':'true'}, h('h3',{},(f.emoji||'📁')+' '+f.name), h('div',{class:'spinner'}), h('p',{},'Genero '+ws.length+' codici…'));
   root.replaceChildren(h('div',{class:'scrim',onclick:ev=>{ if(ev.target===ev.currentTarget) close(); }}, body));
@@ -1096,7 +1113,7 @@ function paramField(label, value, onChange, opts={}){
 }
 function exCard(w, e, memberLabel, group){
   const cat = CAT_BY_ID[e.exerciseId]; const i = w.exercises.indexOf(e);
-  const notes = h('textarea',{class:'notes', rows:1, placeholder:'Nota per il cliente (tecnica, tempo, recupero…)', value:e.notes||'',
+  const notes = h('textarea',{class:'notes', rows:1, placeholder:isCardio(e.exerciseId)?'Velocità, inclinazione, livello, ritmo…':'Nota per il cliente (tecnica, tempo, recupero…)', value:e.notes||'',
     oninput:ev=>{ e.notes = ev.target.value; autoGrow(ev.target); touch(); }});
   requestAnimationFrame(()=>autoGrow(notes));
   const vidOk = !!e.videoUrl;
@@ -1113,13 +1130,15 @@ function exCard(w, e, memberLabel, group){
   const card = h('div',{class:'ex'+(ui.selected.has(e.uid)?' sel':''), draggable:'true', 'data-uid':e.uid},
     h('div',{class:'grip'},
       h('span',{class:'handle',title:'Trascina per riordinare'},'⋮⋮'),
-      !e.groupId && h('input',{type:'checkbox', checked:ui.selected.has(e.uid), title:'Seleziona per superset/EMOM',
+      !e.groupId && !isCardio(e.exerciseId) && h('input',{type:'checkbox', checked:ui.selected.has(e.uid), title:'Seleziona per superset/EMOM',
         onchange:ev=>{ ev.target.checked?ui.selected.add(e.uid):ui.selected.delete(e.uid); render(); }})),
     cat?.img ? h('img',{class:'thumb', src:'img/'+e.exerciseId+'.webp', alt:'', loading:'lazy'}) : h('div',{class:'thumb'}),
     h('div',{class:'ex-body'},
-      h('div',{class:'ex-name'}, memberLabel && h('span',{class:'member-tag'},memberLabel), exName(e.exerciseId), isHold(e.exerciseId) && h('span',{class:'hold-tag'},'Tenuta'),
+      h('div',{class:'ex-name'}, memberLabel && h('span',{class:'member-tag'},memberLabel), exName(e.exerciseId), isHold(e.exerciseId) && h('span',{class:'hold-tag'},'Tenuta'), isCardio(e.exerciseId) && h('span',{class:'hold-tag cardio-tag'},'Cardio'),
         h('span',{class:'mus'}, (cat?.m||[]).map(m=>MUSCLES[state.lang][m]||m).join(' · '))),
-      h('div',{class:'params'},
+      h('div',{class:'params'}, ...(isCardio(e.exerciseId) ? [
+        paramField('Minuti', cardioMins(e.defaultReps), v=>{ e.defaultReps = Math.max(1, Math.min(300, parseInt(v)||1))+'min'; touch(); }, {num:true,step:5,min:1,max:300})
+      ] : [
         group?.type==='superset'
           ? paramField('Serie', e.defaultSets, ()=>{}, {locked:true, title:'Nei superset le serie seguono i giri del blocco'})
           : group?.type==='emom' ? null
@@ -1131,7 +1150,7 @@ function exCard(w, e, memberLabel, group){
           : paramField('Kg', e.defaultKg ?? '', v=>{ const n = parseFloat(String(v).replace(',','.')); e.defaultKg = n>0 ? Math.round(n*4)/4 : undefined; touch(); }, {num:true,step:2.5,min:0}),
         // Riposo tra le serie di questo esercizio (vuoto = quello della scheda).
         group?.type==='emom' ? null
-          : paramField('Riposo s', e.restSeconds ?? '', v=>{ e.restSeconds = restVal(v, 15); touch(); }, {num:true,step:15,min:0,max:600,ph:'auto',title:'Riposo tra le serie in secondi. Vuoto = quello della scheda'})),
+          : paramField('Riposo s', e.restSeconds ?? '', v=>{ e.restSeconds = restVal(v, 15); touch(); }, {num:true,step:15,min:0,max:600,ph:'auto',title:'Riposo tra le serie in secondi. Vuoto = quello della scheda'})])),
       notes, vid),
     h('div',{class:'ex-actions'},
       h('button',{class:'icon-btn',title:'Su',onclick:()=>move(w,i,-1)},'↑'),
@@ -1165,7 +1184,7 @@ function autoGrow(t){ t.style.height='auto'; t.style.height=t.scrollHeight+'px';
 function renderEditor(){
   const w = cur(); const root = $('#editor'); root.replaceChildren();
   if (!w){ root.append(h('div',{class:'empty'},h('h3',{},'Nessuna scheda'),h('p',{},'Crea la prima scheda con “+ Nuova”.'))); return; }
-  const totalSets = w.exercises.reduce((s,e)=>{ const g = w.groups.find(g=>g.id===e.groupId); return s + (g?.type==='emom' ? 0 : (+e.defaultSets||0)); },0);
+  const totalSets = w.exercises.reduce((s,e)=>{ const g = w.groups.find(g=>g.id===e.groupId); return s + (g?.type==='emom' || isCardio(e.exerciseId) ? 0 : (+e.defaultSets||0)); },0);
   const emomMin = w.groups.filter(g=>g.type==='emom').reduce((s,g)=>s+g.emomIntervalSeconds*g.emomTotalIntervals/60,0);
 
   const emojiBtn = h('button',{class:'emoji-pick', title:'Cambia icona', onclick:()=>{ ui.emojiOpen=!ui.emojiOpen; render(); }}, w.emoji,
@@ -1238,12 +1257,12 @@ function renderTop(){
   if (last){ chip.hidden=false; chip.textContent = fmtCode(last.code); chip.title = 'Ultimo codice · '+new Date(last.at).toLocaleDateString('it-IT'); }
   else chip.hidden = true;
   $('#dockHint').textContent = w && w.exercises.length ? 'Il cliente inserisce il codice in Aethel → Allenamenti → Importa scheda → Da codice.' : 'Aggiungi almeno un esercizio per generare il codice.';
-  $('#codeBtn').disabled = !w || !w.exercises.length || !w.name.trim();
+  $('#codeBtn').disabled = !w || !hasStrength(w) || !w.name.trim();
 }
 
 // ── Render: catalogo ──
 function renderCatalogue(){
-  const chips = $('#muscleChips'); chips.replaceChildren(
+  const chips = $('#muscleChips'); chips.hidden = ui.catFilter==='cardio'; if (chips.hidden) ui.muscle = null; chips.replaceChildren(
     ...MUSCLE_ORDER.map(m=>h('button',{class:'chip'+(ui.muscle===m?' on':''), onclick:()=>{ ui.muscle = ui.muscle===m?null:m; renderCatalogue(); }}, MUSCLES[state.lang][m])));
   document.querySelectorAll('#catSeg button').forEach(b=>b.classList.toggle('on', b.dataset.c===ui.catFilter));
   const q = ui.q.trim().toLowerCase();
@@ -1261,7 +1280,7 @@ function renderCatalogue(){
 }
 function addExercise(id){
   const w = cur(); if (!w) return;
-  w.exercises.push(mkEx(id, isHold(id) ? {} : CAT_BY_ID[id]?.cat==='calisthenics' ? {defaultReps:'6-10'} : {}));
+  w.exercises.push(mkEx(id, isHold(id) || isCardio(id) ? {} : CAT_BY_ID[id]?.cat==='calisthenics' ? {defaultReps:'6-10'} : {}));
   touch(); render();
   requestAnimationFrame(()=>{ const ed = document.querySelector('.editor'); ed.scrollTo({top:ed.scrollHeight,behavior:'smooth'}); });
 }
